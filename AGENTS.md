@@ -62,8 +62,11 @@ python -m unittest discover -s tests -p "test_*.py"                # full run (~
 `.github/workflows/ci.yml` runs on every push (`poky-mods/pydex`):
 
 - **Unit tests** — 165 tests on the committed fixtures, `test_reference` excluded
-  (no JVM in that job). Runs on a 3.9 + 3.12 matrix to back the
-  `requires-python` claim in `pyproject.toml`.
+  (no JVM in that job). Runs on the latest stable CPython only (`3.15`); bump
+  that pin when a new stable lands. Because only the newest interpreter is
+  tested, `requires-python = ">=3.9"` is not enforced by CI - keep the code
+  3.9-compatible by hand (no `match`, no `X | Y` runtime annotations, no
+  `itertools.batched`) or raise the floor.
 - **dexlib2 parity** — builds the harness, smoke-runs `RefDump`, then runs all 8
   parity tests with `PYDEX_REFERENCE_FAST=0` so the full 482k-line audit runs too.
 - **Build distributions** — `python -m build` plus the wheel/sdist content
@@ -93,5 +96,11 @@ gh run view <id> --repo poky-mods/pydex --log-failed
   plus "re-sign downstream" is the intended pipeline, not a gap.
 - `pydex/dexdump.py` output format is a compatibility surface for the reference
   harness — change it and the parity tests must be updated together.
+- **Supported DEX versions live in one place**: `header.SUPPORTED_VERSIONS =
+  (35, 37, 38, 39, 40)` — i.e. 035 (min) through 040 (max). 036 is deliberately
+  absent (never shipped); anything outside the tuple raises
+  `UnsupportedFeatureError`. `DexBuilder()` writes version 35 unless told
+  otherwise, so a rebuild can downgrade a 039/040 input — set
+  `DexBuilder(version=...)` when round-tripping newer files.
 - Preserve-mode writing (`to_bytes(preserve_layout=True)`) is byte-identical to
   the input; canonical rebuild must still verify and preserve semantics.
