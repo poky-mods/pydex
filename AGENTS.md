@@ -64,6 +64,14 @@ gh run view <id> --repo poky-mods/pydex --log-failed
 ## Conventions
 
 - Stay standard-library only; tests are plain `unittest`.
+- **Validate before allocating.** Header counts (`*_ids_size`, `class_defs_size`)
+  are untrusted 32-bit fields. Check `off + count * item_size <= len(buffer)`
+  *first*, then allocate/loop — otherwise a crafted file surfaces as
+  `MemoryError` or a bare `struct.error` instead of `DexParseError`. Pool caches
+  are dicts (lazy decode) so no per-entry allocation happens at all.
+- Scope note: the DEX engine does **not** and should not sign APKs. dexlib2
+  doesn't either — `apksigner`/`zipalign` are build-tools' job. `strip_signatures()`
+  plus "re-sign downstream" is the intended pipeline, not a gap.
 - `pydex/dexdump.py` output format is a compatibility surface for the reference
   harness — change it and the parity tests must be updated together.
 - Preserve-mode writing (`to_bytes(preserve_layout=True)`) is byte-identical to
