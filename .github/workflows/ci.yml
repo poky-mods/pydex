@@ -76,14 +76,25 @@ jobs:
       - name: Build reference harness
         run: sh tools/build_reference.sh
 
+      # Redirect to a file instead of piping into `head`: with a pipe the exit
+      # status would be head's, so a crashing JVM would pass this step.
       - name: Verify the harness actually runs
+        shell: bash
         run: |
+          set -euo pipefail
           test -s reference/javaref/classes/RefDump.class
           java -cp "reference/javaref/classes:reference/javaref/google-dexlib2-master.jar:reference/javaref/lib/*" \
-            RefDump tests/fixtures/corpus.dex | head -1
+            RefDump tests/fixtures/corpus.dex > /tmp/smoke.txt
+          test -s /tmp/smoke.txt
+          head -1 /tmp/smoke.txt
 
+      # PYDEX_REFERENCE_FAST=0 enables the full corpus audit, so nothing here
+      # is skipped by design - any "skipped=" therefore means the harness or
+      # corpus is genuinely missing, and the job must fail.
       - name: Compare against dexlib2
         shell: bash
+        env:
+          PYDEX_REFERENCE_FAST: "0"
         run: |
           set -o pipefail
           cd tests
