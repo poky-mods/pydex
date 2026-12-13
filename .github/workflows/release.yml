@@ -32,6 +32,11 @@ jobs:
           set -euo pipefail
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ github.event.inputs.tag }}"
+            # accept "1.0.0" as well as "v1.0.0"
+            case "$TAG" in
+              v*) ;;
+              *) TAG="v$TAG" ;;
+            esac
           else
             TAG="${GITHUB_REF#refs/tags/}"
           fi
