@@ -58,6 +58,30 @@ class HeaderTests(unittest.TestCase):
         with self.assertRaises(pydex.UnsupportedFeatureError):
             DexFile.from_bytes(bytes(data))
 
+    def test_absurd_pool_count_is_rejected_cheaply(self):
+        """A huge claimed count must fail as a parse error, not allocate.
+
+        ``string_ids_size`` is a 32 bit header field, so a 112 byte crafted file
+        can claim 0xFFFFFFFF entries.  Validating after allocating would reserve
+        gigabytes and surface as MemoryError instead of DexParseError.
+        """
+        import struct
+
+        data = bytearray(build_sample_dex())
+        struct.pack_into("<I", data, 56, 0xFFFFFFFF)  # string_ids_size
+        with self.assertRaises(DexParseError):
+            DexFile.from_bytes(bytes(data))
+
+    def test_absurd_class_defs_count_is_rejected_cheaply(self):
+        import struct
+
+        data = bytearray(build_sample_dex())
+        struct.pack_into("<I", data, 0x60, 0xFFFFFFFF)  # class_defs_size
+        dex = DexFile.from_bytes(bytes(data))
+        # class_defs parsing is lazy, so touch it to exercise the guard
+        with self.assertRaises(DexParseError):
+            len(dex.classes)
+
 
 class SampleDexTests(unittest.TestCase):
     def setUp(self):

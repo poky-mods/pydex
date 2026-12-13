@@ -241,6 +241,15 @@ class DexFile:
 
     def _parse_classes(self) -> List[DexClassDef]:
         header = self.header
+        # ``class_defs_size`` is a raw header field and this is a lazy path, so
+        # ``verify()`` has not necessarily run yet.  Validate the section before
+        # walking it: a crafted count would otherwise spin this loop and grow
+        # ``classes`` until ``struct.unpack_from`` raised a bare struct.error.
+        if header.class_defs_size and header.class_defs_off + header.class_defs_size * 32 > len(self.buffer):
+            raise DexParseError(
+                "class_defs section (%d items at 0x%x) extends past the end of the file (0x%x bytes)"
+                % (header.class_defs_size, header.class_defs_off, len(self.buffer))
+            )
         classes: List[DexClassDef] = []
         for i in range(header.class_defs_size):
             pos = header.class_defs_off + i * 32

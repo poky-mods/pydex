@@ -118,17 +118,24 @@ class _Pool:
     __slots__ = ("_buf", "_size", "_off", "_cache", "_reverse", "item_size", "name")
 
     def __init__(self, buffer: DexBuffer, size: int, offset: int, item_size: int) -> None:
-        self._buf = buffer
-        self._size = size
-        self._off = offset
-        self.item_size = item_size
-        self._cache: List[Optional[object]] = [None] * size
-        self._reverse: Optional[Dict[object, int]] = None
         self.name = type(self).__name__
+        # Validate BEFORE allocating anything.  ``size`` comes straight from a
+        # 32 bit header field, so a crafted file can claim 0xFFFFFFFF entries;
+        # allocating first would try to reserve gigabytes and die with
+        # MemoryError instead of reporting a malformed file.
         if size and offset + size * item_size > len(buffer):
             raise DexParseError(
                 "%s pool (%d items at 0x%x) extends past the buffer" % (self.name, size, offset)
             )
+        self._buf = buffer
+        self._size = size
+        self._off = offset
+        self.item_size = item_size
+        # A dict, not ``[None] * size``: decoding is lazy, so pre-allocating one
+        # slot per entry is pure waste (a 50 MB DEX has ~12M string slots) and
+        # is exactly the allocation the check above exists to avoid.
+        self._cache: Dict[int, object] = {}
+        self._reverse: Optional[Dict[object, int]] = None
 
     # ------------------------------------------------------------------
     def __len__(self) -> int:
@@ -151,7 +158,7 @@ class _Pool:
 
     def get(self, index: int):
         self._check(index)
-        item = self._cache[index]
+        item = self._cache.get(index)
         if item is None:
             item = self._decode(index)
             self._cache[index] = item
