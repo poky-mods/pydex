@@ -60,33 +60,62 @@ def sort_dex_names(names: Iterable[str]) -> List[str]:
 
 
 class DexEntry:
-    """One DEX file inside an APK."""
+    """One DEX entry inside an APK.
 
-    __slots__ = ("name", "data", "_dex", "dirty", "orig_name")
+    From DEX version 041 on an entry may hold several *logical* DEX files (a
+    container); :attr:`dex` is the first of them and :attr:`dex_files` all of
+    them.
+    """
+
+    __slots__ = ("name", "data", "_dex", "_container", "dirty", "orig_name")
 
     def __init__(self, name: str, data: bytes, orig_name: Optional[str] = None) -> None:
         self.name = name
         self.data = data
         self._dex: Optional[DexFile] = None
+        self._container: Optional[Any] = None
         self.dirty = False
         self.orig_name = orig_name or name
 
     # ------------------------------------------------------------------
     @property
+    def container(self) -> Any:
+        """This entry as a :class:`~pydex.container.DexContainer` (cached)."""
+        if self._container is None:
+            from .container import DexContainer
+
+            self._container = DexContainer(self.data, self.name)
+        return self._container
+
+    @property
+    def is_container(self) -> bool:
+        """True when the entry is a version 041 container with >1 logical file."""
+        from .container import is_dex_container
+
+        return is_dex_container(self.data) and len(self.container) > 1
+
+    @property
+    def dex_files(self) -> List[DexFile]:
+        """Every logical DEX file in this entry (a single one before 041)."""
+        return self.container.dex_files
+
+    @property
     def dex(self) -> DexFile:
         """The parsed :class:`~pydex.dexfile.DexFile` (cached)."""
         if self._dex is None:
-            self._dex = DexFile(self.data, self.name)
+            self._dex = self.container.dex_files[0]
         return self._dex
 
     def mark_dirty(self) -> None:
         """Invalidate the parsed view after an in-place modification."""
         self._dex = None
+        self._container = None
         self.dirty = True
 
     def set_dex(self, dex: DexFile) -> None:
         self.data = dex.data
         self._dex = dex
+        self._container = None
         self.dirty = True
 
     def to_bytes(self) -> bytes:
@@ -300,8 +329,18 @@ class ApkFile:
         return data
 
     def iter_dex(self) -> Iterator[Tuple[str, DexFile]]:
+        """Yield ``(name, dex)``, expanding version 041 containers.
+
+        A container entry is reported once per logical file, named
+        ``classes.dex[0]``, ``classes.dex[1]``, ...
+        """
         for name in self.dex_names:
-            yield name, self.get_dex(name)
+            files = self.get_dex_entry(name).dex_files
+            if len(files) == 1:
+                yield name, files[0]
+            else:
+                for index, dex in enumerate(files):
+                    yield "%s[%d]" % (name, index), dex
 
     # ------------------------------------------------------------------
     def strip_signatures(self) -> List[str]:

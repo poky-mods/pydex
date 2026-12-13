@@ -109,11 +109,22 @@ gh run view <id> --repo poky-mods/pydex --log-failed
 - `pydex/dexdump.py` output format is a compatibility surface for the reference
   harness — change it and the parity tests must be updated together.
 - **Supported DEX versions live in one place**: `header.SUPPORTED_VERSIONS =
-  (35, 37, 38, 39, 40)` — i.e. 035 (min) through 040 (max). 036 is deliberately
-  absent (never shipped); anything outside the tuple raises
+  (35, 37, 38, 39, 40, 41)` — i.e. 035 (min) through 041 (max). 036 is
+  deliberately absent (never shipped); anything outside the tuple raises
   `UnsupportedFeatureError`. `DexBuilder.from_dexfile()` preserves the source
   version, but a bare `DexBuilder()` defaults to 35 — pass
   `DexBuilder(version=...)` when constructing from scratch for a newer file.
+- **041 is the container format.** Header grows to `0x78`
+  (`HEADER_SIZE_V41`), `container_size`/`header_offset` are appended after
+  `data_size`/`data_off` (which are unused and written as 0), `file_size` is the
+  distance to the next logical header, and every offset is container-relative.
+  Checksum/SHA-1 still cover only that logical file's own `file_size` bytes —
+  see `DexFile._integrity_bytes()`. Parsing several logical files is
+  `pydex/container.py` (`DexContainer`); do **not** re-add a "strings must come
+  after this header" check, because containers legitimately share string data
+  between logical files. A logical file inside a multi-file container cannot be
+  written on its own (`to_bytes()` raises `UnsupportedFeatureError`); merging
+  logical files into one shared-payload container is not implemented.
 - Preserve-mode writing (`to_bytes(preserve_layout=True)`) is byte-identical to
   the input; canonical rebuild must still verify and preserve semantics.
 - **Git gotcha**: the app's git index can omit a path that upstream still tracks,

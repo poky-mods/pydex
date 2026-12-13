@@ -91,19 +91,42 @@ class Issue(NamedTuple):
 
 
 class DexFile:
-    """A parsed DEX file with lazy access to every structure."""
+    """A parsed DEX file with lazy access to every structure.
+
+    From DEX version 041 on, a physical file may hold several *logical* DEX
+    files (a container).  ``header_offset`` selects the logical file to view;
+    offsets inside a version 041 file are relative to the container, so every
+    pool and data item resolves against the full physical buffer.  Use
+    :class:`~pydex.container.DexContainer` to walk all of them.
+    """
 
     # ------------------------------------------------------------------
-    def __init__(self, data: Union[bytes, bytearray, memoryview, DexBuffer], name: Optional[str] = None) -> None:
+    def __init__(
+        self,
+        data: Union[bytes, bytearray, memoryview, DexBuffer],
+        name: Optional[str] = None,
+        header_offset: int = 0,
+    ) -> None:
         if isinstance(data, DexBuffer):
-            self.buffer = data
+            # Re-base to a 0 based view: offsets inside the parsed file (and in
+            # its pools) are absolute container offsets, so the buffer must
+            # start where the file starts.
             self.data = bytes(data.data)
+            self.buffer = DexBuffer(memoryview(self.data), 0, name or data.name)
         else:
             self.data = bytes(data)
             self.buffer = DexBuffer(memoryview(self.data), 0, name)
         self.name = name or self.buffer.name
-        self.header = DexHeader.from_bytes(self.data)
+        self.header_offset = header_offset
+        self.header = DexHeader.from_bytes(self.data, header_offset)
         header = self.header
+        self.container_size = header.container_size if header.has_container else len(self.data)
+        if header.has_container and len(self.data) < self.container_size:
+            raise DexParseError(
+                "DEX container is truncated: header expects 0x%x bytes, only 0x%x present"
+                % (self.container_size, len(self.data))
+            )
+
         self.strings = StringPool(self.buffer, header.string_ids_size, header.string_ids_off)
         self.types = TypePool(self.buffer, header.type_ids_size, header.type_ids_off, self.strings)
         self.protos = ProtoPool(
@@ -139,6 +162,23 @@ class DexFile:
     @classmethod
     def from_bytes(cls, data: bytes, name: Optional[str] = None) -> "DexFile":
         return cls(data, name)
+
+    # ------------------------------------------------------------------
+    # container helpers
+    # ------------------------------------------------------------------
+    @property
+    def is_container(self) -> bool:
+        """True when this file uses the version 041 container format."""
+        return self.header.has_container
+
+    @property
+    def logical_size(self) -> int:
+        """Size of this logical file (``file_size``; the physical size before 041)."""
+        return self.header.file_size
+
+    def logical_range(self) -> Tuple[int, int]:
+        """``(start, end)`` of this logical file inside the container."""
+        return self.header.logical_range()
 
     # ------------------------------------------------------------------
     # resolver interface (used by encoded values and annotations)
@@ -346,8 +386,17 @@ class DexFile:
         which lets the scanner work on files with vendor specific sections.
         """
         items: List[Tuple[int, int, int]] = []
+        if self.header.has_container:
+            # Version 041 has no data_off; items may start right after the
+            # header, and a container may share payloads with other logical
+            # files, so the search window is the whole container.
+            start = self.header.header_offset + self.header.header_size
+            end = self.container_size
+        else:
+            start = self.header.data_off
+            end = len(self.data)
         for map_item in self.map_items:
-            if map_item.offset < self.header.data_off:
+            if map_item.offset < start or map_item.offset >= end:
                 continue
             offset = map_item.offset
             for _ in range(map_item.size):
@@ -405,11 +454,23 @@ class DexFile:
     # ------------------------------------------------------------------
     # integrity
     # ------------------------------------------------------------------
+    def _integrity_bytes(self) -> bytes:
+        """The bytes covered by checksum/signature.
+
+        A version 041 container shares data between logical files, but ART
+        still hashes each logical file on its own: ``file_size`` bytes starting
+        at its header.
+        """
+        if self.header.has_container:
+            start, end = self.header.logical_range()
+            return self.data[start:end]
+        return self.data
+
     def checksum_ok(self) -> bool:
-        return compute_checksum(self.data) == self.header.checksum
+        return compute_checksum(self._integrity_bytes()) == self.header.checksum
 
     def signature_ok(self) -> bool:
-        return compute_signature(self.data) == self.header.signature
+        return compute_signature(self._integrity_bytes()) == self.header.signature
 
     def verify(self, deep: bool = True) -> List[Issue]:
         """Validate the file; returns a list of problems (empty means valid)."""
@@ -418,6 +479,16 @@ class DexFile:
             self.header.validate_layout(len(self.data))
         except VerificationError as exc:
             issues.append(Issue("error", str(exc)))
+
+        if self.header.has_container and (self.header.data_off or self.header.data_size):
+            issues.append(
+                Issue(
+                    "warning",
+                    "data_size/data_off are unused in DEX %s (0x%x/0x%x)"
+                    % (self.header.version_string, self.header.data_size, self.header.data_off),
+                    104,
+                )
+            )
 
         if not self.checksum_ok():
             issues.append(Issue("error", "checksum mismatch (header 0x%08x)" % self.header.checksum, 8))
@@ -561,6 +632,14 @@ class DexFile:
         from .writer import DexWriter, PreservingDexWriter
 
         if preserve_layout:
+            header = self.header
+            if header.has_container and (header.header_offset or header.container_size != header.file_size):
+                raise UnsupportedFeatureError(
+                    "cannot write one logical DEX out of a version 041 container on its own "
+                    "(header_offset=0x%x, file_size=0x%x of container 0x%x); "
+                    "rebuild the whole container instead"
+                    % (header.header_offset, header.file_size, header.container_size)
+                )
             return PreservingDexWriter(self).write()
         from .builder import DexBuilder
 
@@ -577,6 +656,8 @@ class DexFile:
             "name": self.name,
             "version": self.header.version,
             "file_size": len(self.data),
+            "container_size": self.container_size,
+            "header_offset": self.header.header_offset,
             "strings": len(self.strings),
             "types": len(self.types),
             "protos": len(self.protos),

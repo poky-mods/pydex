@@ -31,7 +31,7 @@ from .code import MethodImplementation, compute_outs_size
 from .debug import encode_debug_info
 from .descriptors import parameter_register_count
 from .errors import DexWriteError, PoolOverflowError
-from .header import ENDIAN_CONSTANT, HEADER_SIZE
+from .header import ENDIAN_CONSTANT, HEADER_SIZE_V41, header_size_for_version
 from .leb128 import encode_uleb128
 from .mutf8 import encode_mutf8
 from .opcodes import by_name
@@ -49,7 +49,7 @@ from .values import (
 __all__ = ["DexWriter", "PreservingDexWriter", "MAGIC_FOR_VERSION", "build_map_list"]
 
 MAGIC_FOR_VERSION = {35: b"dex\n035\x00", 37: b"dex\n037\x00", 38: b"dex\n038\x00",
-                     39: b"dex\n039\x00", 40: b"dex\n040\x00"}
+                     39: b"dex\n039\x00", 40: b"dex\n040\x00", 41: b"dex\n041\x00"}
 
 #: map_list item type codes
 ITEM_HEADER = 0x0000
@@ -375,6 +375,7 @@ class DexWriter:
 
     # ------------------------------------------------------------------
     def _write_file(self, builder: DexBuilder, frozen: "_FrozenPools", interner: _Interner) -> bytes:
+        header_size = header_size_for_version(builder.version)
         strings = frozen.strings
         types = frozen.types
         protos = frozen.protos
@@ -385,7 +386,7 @@ class DexWriter:
         call_sites = frozen.call_sites
 
         index_size = (
-            HEADER_SIZE
+            header_size
             + len(strings) * 4
             + len(types) * 4
             + len(protos) * 12
@@ -553,8 +554,8 @@ class DexWriter:
         begin(ITEM_MAP_LIST)
         map_offset = len(out)
         map_offsets: Dict[int, int] = dict(section_offsets)
-        map_offsets[ITEM_STRING_ID] = HEADER_SIZE
-        map_offsets[ITEM_TYPE_ID] = HEADER_SIZE + len(strings) * 4
+        map_offsets[ITEM_STRING_ID] = header_size
+        map_offsets[ITEM_TYPE_ID] = header_size + len(strings) * 4
         map_offsets[ITEM_PROTO_ID] = map_offsets[ITEM_TYPE_ID] + len(types) * 4
         map_offsets[ITEM_FIELD_ID] = map_offsets[ITEM_PROTO_ID] + len(protos) * 12
         map_offsets[ITEM_METHOD_ID] = map_offsets[ITEM_FIELD_ID] + len(fields) * 8
@@ -593,42 +594,48 @@ class DexWriter:
         # ------------------------------------------------------------------
         # header and index sections
         # ------------------------------------------------------------------
-        header = bytearray(HEADER_SIZE)
+        header = bytearray(header_size)
         header[0:8] = MAGIC_FOR_VERSION.get(self.builder.version, b"dex\n035\x00")
         struct.pack_into("<I", header, 32, len(out))          # file_size
-        struct.pack_into("<I", header, 36, HEADER_SIZE)       # header_size
+        struct.pack_into("<I", header, 36, header_size)       # header_size
         struct.pack_into("<I", header, 40, ENDIAN_CONSTANT)   # endian_tag
         struct.pack_into("<I", header, 44, 0)                 # link_size
         struct.pack_into("<I", header, 48, 0)                 # link_off
         struct.pack_into("<I", header, 52, map_offset)        # map_off
-        struct.pack_into("<II", header, 56, len(strings), HEADER_SIZE)
-        struct.pack_into("<II", header, 64, len(types), HEADER_SIZE + len(strings) * 4)
+        struct.pack_into("<II", header, 56, len(strings), header_size)
+        struct.pack_into("<II", header, 64, len(types), header_size + len(strings) * 4)
         struct.pack_into(
-            "<II", header, 72, len(protos), HEADER_SIZE + len(strings) * 4 + len(types) * 4
+            "<II", header, 72, len(protos), header_size + len(strings) * 4 + len(types) * 4
         )
         struct.pack_into(
             "<II",
             header,
             80,
             len(fields),
-            HEADER_SIZE + len(strings) * 4 + len(types) * 4 + len(protos) * 12,
+            header_size + len(strings) * 4 + len(types) * 4 + len(protos) * 12,
         )
         struct.pack_into(
             "<II",
             header,
             88,
             len(methods),
-            HEADER_SIZE + len(strings) * 4 + len(types) * 4 + len(protos) * 12 + len(fields) * 8,
+            header_size + len(strings) * 4 + len(types) * 4 + len(protos) * 12 + len(fields) * 8,
         )
         class_def_off = (
-            HEADER_SIZE + len(strings) * 4 + len(types) * 4 + len(protos) * 12 + len(fields) * 8
+            header_size + len(strings) * 4 + len(types) * 4 + len(protos) * 12 + len(fields) * 8
             + len(methods) * 8
         )
         struct.pack_into("<II", header, 96, len(classes), class_def_off)
-        struct.pack_into("<II", header, 104, data_size, index_size)
-        out[0:HEADER_SIZE] = header
+        if header_size >= HEADER_SIZE_V41:
+            # Version 041: data_size/data_off are unused, and this file is a
+            # single-entry container until a DexContainer concatenates more.
+            struct.pack_into("<II", header, 104, 0, 0)
+            struct.pack_into("<II", header, 112, len(out), 0)  # container_size, header_offset
+        else:
+            struct.pack_into("<II", header, 104, data_size, index_size)
+        out[0:header_size] = header
 
-        pos = HEADER_SIZE
+        pos = header_size
         for text in strings:
             struct.pack_into("<I", out, pos, string_offsets[text])
             pos += 4
@@ -1119,13 +1126,24 @@ class PreservingDexWriter:
         """Rebuild the DEX, placing every data item at its original offset."""
         dex = self.dex
         header = dex.header
+        if header.has_container and (
+            header.header_offset
+            or header.file_size != header.container_size
+            or header.container_size != len(dex.data)
+        ):
+            raise DexWriteError(
+                "logical DEX at 0x%x of a 0x%x byte container cannot be rewritten on its own; "
+                "rebuild the whole container" % (header.header_offset, header.container_size)
+            )
         total = len(dex.data)
         out = bytearray(total)
 
         self._apply_implementation_patches()
 
         # index sections are copied verbatim: same counts and offsets
-        index_end = header.data_off
+        index_end = header.index_section_end()
+        if not header.has_container:
+            index_end = max(index_end, header.data_off)
         out[0:index_end] = dex.data[0:index_end]
 
         for item_type, offset, length in dex.iter_data_items():

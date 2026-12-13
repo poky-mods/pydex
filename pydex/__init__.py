@@ -56,7 +56,7 @@ Public modules
 """
 from __future__ import annotations
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 __author__ = "PyDex contributors"
 
 # ----------------------------------------------------------------------
@@ -74,7 +74,14 @@ from .errors import (
     UnsupportedFeatureError,
     VerificationError,
 )
-from .header import DexHeader, compute_checksum, compute_signature
+from .header import (
+    DEX_CONTAINER_VERSION,
+    HEADER_SIZE_V41,
+    DexHeader,
+    compute_checksum,
+    compute_signature,
+    header_size_for_version,
+)
 from .reader import DexBuffer
 from .leb128 import encode_sleb128, encode_uleb128, read_sleb128, read_uleb128
 from .mutf8 import decode_mutf8, encode_mutf8
@@ -142,6 +149,7 @@ from .code import (
 )
 from .classdef import ACCESS_FLAGS, DexClassDef, DexField, DexMethod, access_flags_to_string
 from .dexfile import DexFile, Issue, MapItem, open_dex
+from .container import DexContainer, is_dex_container, open_container
 from .builder import BuilderClass, BuilderField, BuilderMethod, DexBuilder, MutablePool
 from .writer import DexWriter, PreservingDexWriter
 
@@ -177,6 +185,8 @@ __all__ = [
     "PoolOverflowError", "VerificationError", "ApkError", "UnsupportedFeatureError", "DexContext",
     # low level
     "DexBuffer", "DexHeader", "compute_checksum", "compute_signature",
+    "HEADER_SIZE_V41", "DEX_CONTAINER_VERSION", "header_size_for_version",
+    "DexContainer", "is_dex_container", "open_container",
     "read_uleb128", "read_sleb128", "encode_uleb128", "encode_sleb128",
     "decode_mutf8", "encode_mutf8",
     "build_shorty", "descriptor_to_java", "java_to_descriptor",

@@ -42,9 +42,14 @@ def _open(path: str):
 
 def _dex_list(target) -> List[Any]:
     from .apk import ApkFile
+    from .container import DexContainer, is_dex_container
+    from .dexfile import DexFile
 
     if isinstance(target, ApkFile):
         return target.dex_files
+    if isinstance(target, DexFile) and is_dex_container(target.data):
+        # Version 041: one physical file, several logical DEX files.
+        return DexContainer(target.data, target.name).dex_files
     return [target]
 
 
@@ -62,7 +67,8 @@ def cmd_info(args: argparse.Namespace) -> int:
         for name, dex in target.iter_dex():
             _print_dex_info(name, dex)
     else:
-        _print_dex_info(args.file, target)
+        for dex in _dex_list(target):
+            _print_dex_info(dex.name or args.file, dex)
     return 0
 
 
@@ -70,6 +76,10 @@ def _print_dex_info(name: str, dex) -> None:
     header = dex.header
     print("\n%s" % name)
     print("  version        : %s" % header.version_string)
+    if header.has_container:
+        print("  container      : 0x%x bytes (this header at 0x%x)"
+              % (header.container_size, header.header_offset))
+        print("  logical size   : 0x%x bytes" % header.file_size)
     print("  size           : %d bytes" % len(dex.data))
     print("  checksum       : 0x%08x %s" % (header.checksum, "ok" if dex.checksum_ok() else "MISMATCH"))
     print("  signature      : %s" % ("ok" if dex.signature_ok() else "MISMATCH"))
@@ -84,8 +94,29 @@ def _print_dex_info(name: str, dex) -> None:
 
 
 def cmd_verify(args: argparse.Namespace) -> int:
+    from .apk import ApkFile
+    from .container import open_container
+
     target = _open(args.file)
     failures = 0
+    if not isinstance(target, ApkFile) and target.header.has_container:
+        # Whole file: verifies every logical DEX plus the container-wide rules.
+        container = open_container(args.file)
+        issues = container.verify(deep=not args.shallow)
+        label = container.name or args.file
+        errors = [issue for issue in issues if issue.severity == "error"]
+        if not issues:
+            print("%s: OK (no issues, %d logical file(s))" % (label, len(container)))
+            return 0
+        print(
+            "%s: %d error(s), %d warning(s) across %d logical file(s)"
+            % (label, len(errors), len(issues) - len(errors), len(container))
+        )
+        for issue in issues[: args.limit]:
+            print("  " + str(issue))
+        if len(issues) > args.limit:
+            print("  ... %d more" % (len(issues) - args.limit))
+        return 1 if errors else 0
     for dex in _dex_list(target):
         issues = dex.verify(deep=not args.shallow)
         label = getattr(dex, "name", None) or args.file
@@ -171,17 +202,21 @@ def cmd_dump(args: argparse.Namespace) -> int:
     from .patching import disassemble_to_text
 
     target = _open(args.file)
-    dex = target.get_dex(args.dex) if isinstance(target, ApkFile) else target
+    if isinstance(target, ApkFile):
+        candidates = [target.get_dex(args.dex)]
+    else:
+        candidates = _dex_list(target)
     matches = 0
-    for class_def in dex.classes:
-        for method in class_def.methods:
-            descriptor = method.ref.descriptor
-            if method.name != args.method and descriptor != args.method:
-                continue
-            print("; %s" % descriptor)
-            print(disassemble_to_text(method, dex))
-            print()
-            matches += 1
+    for dex in candidates:
+        for class_def in dex.classes:
+            for method in class_def.methods:
+                descriptor = method.ref.descriptor
+                if method.name != args.method and descriptor != args.method:
+                    continue
+                print("; %s" % descriptor)
+                print(disassemble_to_text(method, dex))
+                print()
+                matches += 1
     if not matches:
         print("method %r not found" % args.method, file=sys.stderr)
         return 2
@@ -235,11 +270,16 @@ def cmd_apk(args: argparse.Namespace) -> int:
 def cmd_rebuild(args: argparse.Namespace) -> int:
     target = _open(args.file)
     from .dexfile import DexFile
+    from .errors import DexError
 
     if not isinstance(target, DexFile):
         print("rebuild expects a single DEX file", file=sys.stderr)
         return 2
-    data = target.to_bytes(preserve_layout=args.preserve_layout)
+    try:
+        data = target.to_bytes(preserve_layout=args.preserve_layout)
+    except DexError as exc:
+        print("cannot rebuild %s: %s" % (args.file, exc), file=sys.stderr)
+        return 2
     with open(args.output, "wb") as handle:
         handle.write(data)
     print(

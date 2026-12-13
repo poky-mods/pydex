@@ -30,6 +30,7 @@ is built on: **482,706 / 482,706 dump lines identical** over a real-world
   - [Patching helpers](#patching-helpers)
   - [`DexBuilder`](#dexbuilder)
   - [APK and multidex](#apk-and-multidex)
+  - [DEX 041 containers](#dex-041-containers)
   - [Analysis](#analysis)
   - [Errors](#errors)
 - [Recipes](#recipes)
@@ -432,6 +433,60 @@ multi.iter_classes(), multi.iter_methods()
 multi.names, multi.statistics()
 ```
 
+### DEX 041 containers
+
+Android 16 (API 36) introduced the **container** DEX format, magic `dex\n041\0`.
+Several logical DEX files share one physical file so they can share string and
+data payloads. Compared with earlier versions:
+
+| | DEX ≤ 040 | DEX 041 |
+|---|---|---|
+| `header_size` | `0x70` | `0x78` |
+| `file_size` | size of the file | distance to the next header (or container end) |
+| `data_size` / `data_off` | used | unused, written as `0` |
+| new fields | — | `container_size`, `header_offset` |
+| offsets | relative to the file | relative to the container start |
+| checksum / SHA-1 | whole file | that logical file's own `file_size` bytes |
+
+`DexFile` handles a single logical file transparently, and `DexContainer`
+walks all of them:
+
+```python
+container = pydex.DexContainer.from_file("classes.dex")
+print(container.is_container, container.container_size, len(container))
+
+for logical in container:                 # one DexFile per logical file
+    print(logical.header.header_offset, len(logical.classes))
+
+container.verify()                        # per-file + container-wide rules
+```
+
+| Member | Description |
+|---|---|
+| `version` / `is_container` *(property)* | Numeric version and whether 041+ layout is used. |
+| `container_size` *(property)* | Size of the physical container. |
+| `headers` / `dex_files` *(property)* | Parsed headers and logical `DexFile`s. |
+| `verify(deep=True)` | Verify every logical file plus cross-file rules. |
+| `summary()` | JSON-friendly description of the container. |
+| `open_container(path_or_bytes)` | Module-level helper, accepts a path or bytes. |
+
+A pre-041 file is reported as a container with exactly one entry, so
+`open_container()` is safe to point at any DEX. `is_dex_container(data)` is a
+cheap magic sniff for `041`+.
+
+`ApkFile` is container aware: `DexEntry.dex` is the first logical file,
+`DexEntry.dex_files` all of them, and `iter_dex()` yields `classes.dex[0]`,
+`classes.dex[1]`, ... for a container entry.
+
+```python
+builder = pydex.DexBuilder(version=41)     # write the 0x78 byte header
+data = pydex.DexWriter.from_builder(builder).write()   # single entry container
+```
+
+A logical file inside a multi-file container cannot be rewritten on its own:
+its offsets are container-relative. `to_bytes()` raises
+`UnsupportedFeatureError` for that case instead of producing a broken file.
+
 ### Analysis
 
 All analysis works on decoded Python objects and is intra-method (no data flow),
@@ -622,6 +677,10 @@ PyDex is a **DEX engine**. It reads, writes and analyzes Dalvik executables.
   no SSA or constant propagation across blocks.
 - **Not verified on-device.** Correctness rests on dexlib2 parity and structural
   validation.
+- **Containers are read/split, not assembled.** A DEX 041 container is parsed,
+  verified and navigated per logical file, and a single-entry container is
+  written correctly, but PyDex does not yet merge several logical files into one
+  shared-payload container (that needs a container-aware `d8` style linker).
 
 ## Performance
 

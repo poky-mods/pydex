@@ -3,6 +3,41 @@
 All notable changes to PyDex are documented here. This project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.1.0 — DEX 041 container format
+
+Android 16 (API 36) added DEX version 041, in which one physical file holds
+several *logical* DEX files that can share string and data payloads.
+
+### Added
+
+- `DexHeader` understands the 0x78 byte version 041 header: `container_size`
+  and `header_offset` are parsed and serialised, `file_size` is treated as the
+  distance to the next logical header, and `data_size`/`data_off` are recognised
+  as unused. All offsets now resolve relative to the container start.
+- `DexContainer` (`pydex.DexContainer`, `open_container()`,
+  `is_dex_container()`) walks every logical file in a physical container and
+  verifies the container-wide rules: sizes summing to `container_size`, headers
+  that agree on `container_size`/`header_offset`, 4 byte aligned `file_size`
+  when another header follows, and sections that stay inside the container.
+- `DexFile` gained `header_offset`, `is_container`, `logical_size` and
+  `logical_range()`, and verifies checksum/SHA-1 over the logical file's own
+  bytes - which is what ART does for containers.
+- The layout preserving writer works on version 041 files and handles the absent
+  `data_off` when it copies the index area; the canonical writer emits a valid
+  single-entry container (`header_size` 0x78, `container_size` = file size,
+  `header_offset` 0, `data_off` 0).
+- `ApkFile` / `DexEntry` are container aware (`dex_files`, `is_container`) and
+  `iter_dex()` expands logical files as `classes.dex[0]`, `classes.dex[1]`, ...
+- CLI: `info` prints container/header offsets, `verify` validates a container as
+  a whole, and `rebuild` reports a clear error instead of writing a broken file
+  when asked to extract one logical file from a multi-file container.
+
+### Changed
+
+- `DexHeader.validate_layout()` gained a `container_size` argument;
+  `header_size` is now derived per version via `header_size_for_version()`.
+- `DexFile(data, name, header_offset=0)` - existing calls are unchanged.
+
 ## 1.0.0 — first stable release
 
 First public, API-stable release of the pure-Python DEX engine.
