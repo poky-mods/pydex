@@ -1,0 +1,9 @@
+{
+  "name": "pydex",
+  "templateId": "empty",
+  "agent": {
+    "profile": "light",
+    "planApproval": true,
+    "askUser": true
+  }
+}
