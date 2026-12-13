@@ -42,9 +42,19 @@ maven_get() {
 
 mkdir -p "$classes" "$libs"
 
-# dexlib2 itself; the vendored copy wins when it is already present
+# dexlib2 itself. tools/reference/dexlib2-master.jar is committed on purpose:
+# CI must compile against the exact same library the parity assertions were
+# validated against, otherwise a different dexlib2 release could change the
+# dump format and fail the comparison for no real reason.
+#
+# The jar is copied INTO the harness directory because tests/support.py builds
+# the runtime classpath from there; leaving it in tools/ would compile fine but
+# fail at runtime with NoClassDefFoundError.
+committed_jar="$root/tools/reference/dexlib2-master.jar"
 dexlib2_jar="$harness/google-dexlib2-master.jar"
-if [ ! -s "$dexlib2_jar" ]; then
+if [ -s "$committed_jar" ]; then
+    cp "$committed_jar" "$dexlib2_jar"
+elif [ ! -s "$dexlib2_jar" ]; then
     maven_get \
         "https://repo1.maven.org/maven2/com/android/tools/smali/smali-dexlib2/3.0.9/smali-dexlib2-3.0.9.jar" \
         "$dexlib2_jar"

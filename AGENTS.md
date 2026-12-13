@@ -24,8 +24,14 @@ python -m unittest discover -s tests -p "test_*.py"                # full run (~
 `tools/reference/RefDump.java`.
 
 - Build once with `sh tools/build_reference.sh` (needs a JDK). CI does this.
-- `reference/` is gitignored, so CI downloads the dexlib2/guava jars from Maven
-  Central and the script never re-downloads an existing jar.
+- `reference/` is gitignored, so the script stages everything it needs there.
+  `tools/reference/dexlib2-master.jar` **is committed on purpose**: CI must
+  compile against the same dexlib2 build the assertions were validated with,
+  otherwise a different release can change the dump format. The script copies
+  it into `reference/javaref/` because `support.reference_classpath()` only
+  looks there (leaving it in `tools/` compiles but fails at runtime).
+- Guava / jsr305 come from Maven Central at the same pinned versions as the
+  vendored jars; the script skips any jar that already exists.
 - **Never recompile or re-run the JVM per test.** A full corpus dump costs ~60 s
   in the JVM and ~22 s in Python. `support.reference_dump()` memoises on
   (path, mtime, size, mode); add cases through it, not via `subprocess`.
