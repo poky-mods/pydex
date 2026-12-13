@@ -12,14 +12,19 @@ concurrency:
 
 jobs:
   tests:
-    name: Unit tests
+    name: Unit tests (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # proves the requires-python claim in pyproject.toml
+        python-version: ["3.9", "3.12"]
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python-version }}
 
       - name: Show environment
         run: |
@@ -51,7 +56,6 @@ jobs:
 
   reference:
     name: dexlib2 parity
-    needs: tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -103,3 +107,67 @@ jobs:
             echo "::error::parity tests were skipped - the harness or corpus is missing"
             exit 1
           fi
+
+  build:
+    name: Build distributions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build backend
+        run: python -m pip install --upgrade build
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Show artifacts
+        run: ls -lh dist/
+
+      # The published artifact must be the library and nothing else: no tests,
+      # no fixtures, no vendored dexlib2 jar, no reference harness.
+      - name: Verify wheel contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, sys, zipfile
+          wheels = glob.glob("dist/*.whl")
+          assert len(wheels) == 1, wheels
+          names = zipfile.ZipFile(wheels[0]).namelist()
+          bad = [n for n in names if not n.startswith("pydex/")]
+          bad = [n for n in bad if not n.endswith("dist-info/METADATA")]
+          bad = [n for n in bad if ".dist-info/" not in n]
+          if bad:
+              print("unexpected files in wheel:", bad)
+              sys.exit(1)
+          if not any(n == "pydex/__init__.py" for n in names):
+              print("wheel is missing pydex/__init__.py")
+              sys.exit(1)
+          print("wheel ok:", len(names), "entries")
+          PY
+
+      - name: Verify sdist contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, sys, tarfile
+          sdists = glob.glob("dist/*.tar.gz")
+          assert len(sdists) == 1, sdists
+          names = tarfile.open(sdists[0]).getnames()
+          if any("/tests/" in n or "/tools/" in n for n in names):
+              print("sdist should not ship tests/ or tools/")
+              sys.exit(1)
+          print("sdist ok:", len(names), "entries")
+          PY
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error

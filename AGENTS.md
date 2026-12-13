@@ -41,16 +41,35 @@ python -m unittest discover -s tests -p "test_*.py"                # full run (~
   debug payloads must mirror `RefDump.describeDebug` (only line numbers and
   start-local get a payload).
 
+## Packaging and releases
+
+- `pyproject.toml` is the single source of truth; the version is read dynamically
+  from `pydex.__version__`, so **bump that and nothing else**.
+- The published artifact is the library only: `packages = ["pydex"]`. The CI
+  build job asserts the wheel contains `pydex/` + `*.dist-info` and nothing else,
+  and that the sdist ships no `tests/` or `tools/`.
+- `tests/fixtures/*` and `tools/reference/*` are test/harness data. They belong
+  in the repo, never in a release artifact — see `NOTICE.md` for provenance.
+- Release: push a `v*` tag matching `pydex.__version__`. `release.yml` fails if
+  the tag and the package version disagree, rebuilds sdist+wheel, smoke-installs
+  the wheel in a venv, writes `SHA256SUMS.txt`, then publishes via `gh`.
+  It is idempotent — re-running a tag uploads with `--clobber`.
+- No third-party release actions (no `softprops/action-gh-release`): the runner's
+  preinstalled `gh` CLI is used instead.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every push (`poky-mods/pydex`):
 
-- **Unit tests** — 163 tests on the committed fixtures, `test_reference` excluded
-  (no JVM in that job).
+- **Unit tests** — 165 tests on the committed fixtures, `test_reference` excluded
+  (no JVM in that job). Runs on a 3.9 + 3.12 matrix to back the
+  `requires-python` claim in `pyproject.toml`.
 - **dexlib2 parity** — builds the harness, smoke-runs `RefDump`, then runs all 8
   parity tests with `PYDEX_REFERENCE_FAST=0` so the full 482k-line audit runs too.
+- **Build distributions** — `python -m build` plus the wheel/sdist content
+  assertions above; uploads `dist/` as an artifact.
 
-Both jobs **fail on any skip** (`grep "skipped="`). A skip means a fixture or the
+Both test jobs **fail on any skip** (`grep "skipped="`). A skip means a fixture or the
 harness is missing, and a green build that ran nothing is worse than a red one.
 Adding a new intentional opt-in tier means CI must be told to run it, otherwise
 its skips will trip the guard.

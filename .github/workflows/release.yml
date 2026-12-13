@@ -1,0 +1,105 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to (re)build and publish, e.g. v1.0.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "releasing $TAG"
+          # the tag must match pydex.__version__, otherwise PyPI/GitHub disagree
+          PKG_VERSION=$(python -c "import re,pathlib;print(re.search(r'__version__\s*=\s*\"([^\"]+)\"', pathlib.Path('pydex/__init__.py').read_text()).group(1))")
+          echo "package version: $PKG_VERSION"
+          if [ "$TAG" != "v$PKG_VERSION" ]; then
+            echo "::error::tag $TAG does not match pydex.__version__ = $PKG_VERSION"
+            exit 1
+          fi
+
+      - name: Install build backend
+        run: python -m pip install --upgrade build
+
+      - name: Build sdist and wheel
+        run: python -m build
+
+      - name: Verify artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, sys, tarfile, zipfile
+          wheels = glob.glob("dist/*.whl")
+          sdists = glob.glob("dist/*.tar.gz")
+          assert len(wheels) == 1 and len(sdists) == 1, (wheels, sdists)
+          names = zipfile.ZipFile(wheels[0]).namelist()
+          if not any(n == "pydex/__init__.py" for n in names):
+              sys.exit("wheel is missing pydex/__init__.py")
+          if any("/tests/" in n or "/tools/" in n for n in tarfile.open(sdists[0]).getnames()):
+              sys.exit("sdist should not ship tests/ or tools/")
+          print("ok:", wheels[0], sdists[0])
+          PY
+
+      - name: Smoke test the wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv /tmp/venv
+          /tmp/venv/bin/pip install --quiet dist/*.whl
+          /tmp/venv/bin/python -c "import pydex; print('pydex', pydex.__version__)"
+          /tmp/venv/bin/pydex --version
+          /tmp/venv/bin/pydex verify tests/fixtures/corpus.dex
+          /tmp/venv/bin/pydex info tests/fixtures/corpus.dex | head -5
+
+      - name: Write checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      # Uses the preinstalled gh CLI so the workflow needs no third-party action.
+      - name: Publish GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "release $TAG exists - updating assets"
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "PyDex $TAG" \
+              --generate-notes
+          fi
+          gh release view "$TAG" --json url,name,tagName

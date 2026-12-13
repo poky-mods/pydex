@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pydex"
+dynamic = ["version"]
+description = "Pure-Python Android DEX/APK reader, writer, patcher and analyzer - no native code, no dependencies."
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+authors = [{ name = "PyDex contributors" }]
+keywords = [
+    "android",
+    "dex",
+    "dalvik",
+    "apk",
+    "smali",
+    "bytecode",
+    "reverse-engineering",
+    "disassembler",
+    "multidex",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Disassemblers",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Typing :: Typed",
+]
+
+[project.urls]
+Homepage = "https://github.com/poky-mods/pydex"
+Repository = "https://github.com/poky-mods/pydex"
+Issues = "https://github.com/poky-mods/pydex/issues"
+Changelog = "https://github.com/poky-mods/pydex/blob/main/CHANGELOG.md"
+
+[project.scripts]
+pydex = "pydex.cli:main"
+
+[tool.setuptools]
+packages = ["pydex"]
+
+[tool.setuptools.dynamic]
+version = { attr = "pydex.__version__" }

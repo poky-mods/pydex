@@ -1,5 +1,17 @@
-# Anchored to the repo root on purpose: an unanchored "reference/" would also
-# match tools/reference/, which holds the tracked dexlib2 harness source and jar.
-/reference/
-/work/
+reference/
+work/
+.polydev/
 
+# build / packaging
+dist/
+build/
+*.egg-info/
+*.egg
+.venv/
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+.venv/
