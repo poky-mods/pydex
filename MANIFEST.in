@@ -1,0 +1,16 @@
+# Only the library ships in the sdist. The corpus fixtures, the dexlib2 harness
+# and its vendored jar are test/development data, never part of a release (see
+# NOTICE.md for their provenance).
+include LICENSE
+include README.md
+include CHANGELOG.md
+include NOTICE.md
+
+prune tests
+prune tools
+prune reference
+prune uploads
+prune work
+
+global-exclude __pycache__
+global-exclude *.py[cod]
