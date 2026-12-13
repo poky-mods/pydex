@@ -1,6 +1,6 @@
 reference/
 work/
-.polydev/
+/.polydev/
 
 # build / packaging
 dist/
