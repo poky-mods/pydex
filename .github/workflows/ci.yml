@@ -24,7 +24,14 @@ jobs:
       - name: Show environment
         run: |
           python -V
-          ls tests/fixtures
+          ls -l tests/fixtures
+
+      # A missing fixture makes every corpus test SKIP, which would report a
+      # green build with none of the real coverage. Fail hard instead.
+      - name: Require committed fixtures
+        run: |
+          test -s tests/fixtures/corpus.dex
+          test -s tests/fixtures/corpus.apk
 
       # No PYDEX_FAST here: the corpus fixtures are committed, so the full
       # coverage (parsing, round-trip, patching, CLI) runs on every push.
@@ -48,6 +55,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+
+      # The harness source and the pinned dexlib2 jar are tracked; if either is
+      # missing (e.g. accidentally gitignored) the parity tests would skip and
+      # look green, so assert both exist before building.
+      - name: Require harness inputs
+        run: |
+          test -s tools/reference/RefDump.java
+          test -s tools/reference/dexlib2-master.jar
 
       - name: Build reference harness
         run: sh tools/build_reference.sh
