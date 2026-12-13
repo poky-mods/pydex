@@ -104,3 +104,10 @@ gh run view <id> --repo poky-mods/pydex --log-failed
   `DexBuilder(version=...)` when constructing from scratch for a newer file.
 - Preserve-mode writing (`to_bytes(preserve_layout=True)`) is byte-identical to
   the input; canonical rebuild must still verify and preserve semantics.
+- **Git gotcha**: the app's git index can omit a path that upstream still tracks,
+  so `git_commit` reports "no local changes" and the deletion never happens.
+  This bit us on `.polydev/` (tracked upstream *and* listed in `.gitignore`).
+  Remove such paths through the GitHub Contents API, e.g.
+  `gh api -X DELETE repos/poky-mods/pydex/contents/<path> -f message=... -f sha=<blob sha> -f branch=main`.
+  Re-pushing a tag also needs the API (`gh api repos/.../git/refs`), since the
+  terminal has no repo.
