@@ -41,6 +41,26 @@ python -m unittest discover -s tests -p "test_*.py"                # full run (~
   debug payloads must mirror `RefDump.describeDebug` (only line numbers and
   start-local get a payload).
 
+## CI
+
+`.github/workflows/ci.yml` runs on every push (`poky-mods/pydex`):
+
+- **Unit tests** — 163 tests on the committed fixtures, `test_reference` excluded
+  (no JVM in that job).
+- **dexlib2 parity** — builds the harness, smoke-runs `RefDump`, then runs all 8
+  parity tests with `PYDEX_REFERENCE_FAST=0` so the full 482k-line audit runs too.
+
+Both jobs **fail on any skip** (`grep "skipped="`). A skip means a fixture or the
+harness is missing, and a green build that ran nothing is worse than a red one.
+Adding a new intentional opt-in tier means CI must be told to run it, otherwise
+its skips will trip the guard.
+
+```sh
+gh run list --repo poky-mods/pydex
+gh run watch --repo poky-mods/pydex        # follow the latest push live
+gh run view <id> --repo poky-mods/pydex --log-failed
+```
+
 ## Conventions
 
 - Stay standard-library only; tests are plain `unittest`.
