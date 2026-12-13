@@ -15,9 +15,27 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
+#: Committed fixtures, so CI and fresh checkouts still get real coverage.
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+
+
+def _first_existing(*candidates: str) -> str:
+    """Prefer the committed fixture, fall back to the local working copy."""
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return candidates[-1]
+
+
 #: Real-world corpus used throughout the suite (NT Manager 1.0.0, 1129 classes).
-CORPUS_APK = os.path.join(PROJECT_ROOT, "uploads", "NT Manager_1.0.0.apk")
-CORPUS_DEX = os.path.join(PROJECT_ROOT, "work", "apk", "classes.dex")
+CORPUS_APK = _first_existing(
+    os.path.join(FIXTURES, "corpus.apk"),
+    os.path.join(PROJECT_ROOT, "uploads", "NT Manager_1.0.0.apk"),
+)
+CORPUS_DEX = _first_existing(
+    os.path.join(FIXTURES, "corpus.dex"),
+    os.path.join(PROJECT_ROOT, "work", "apk", "classes.dex"),
+)
 
 #: Reference dexlib2 harness (compiled from the google/smali clone).
 REFERENCE_CLASSES = os.path.join(PROJECT_ROOT, "reference", "javaref", "classes")
@@ -25,11 +43,20 @@ REFERENCE_LIBS = os.path.join(PROJECT_ROOT, "reference", "javaref", "lib")
 
 
 def has_corpus() -> bool:
+    """True when the real-world corpus should be exercised.
+
+    ``PYDEX_FAST=1`` skips every heavy test so the local loop stays in seconds;
+    CI leaves it unset and therefore runs the full corpus coverage.
+    """
+    if os.environ.get("PYDEX_FAST"):
+        return False
     return os.path.exists(CORPUS_DEX)
 
 
 def has_reference() -> bool:
     """True when the compiled dexlib2 harness and a JVM are available."""
+    if os.environ.get("PYDEX_FAST"):
+        return False
     if not os.path.isdir(REFERENCE_CLASSES):
         return False
     if not os.path.exists(os.path.join(REFERENCE_CLASSES, "RefDump.class")):
@@ -53,7 +80,15 @@ def require_reference(test: unittest.TestCase) -> None:
 def reference_classpath() -> str:
     """Classpath for the compiled ``RefDump`` harness (jar first, then libs)."""
     harness_root = os.path.dirname(REFERENCE_CLASSES)
-    parts = [REFERENCE_CLASSES, os.path.join(harness_root, "google-dexlib2-master.jar")]
+    parts = [REFERENCE_CLASSES]
+    # accept whatever dexlib2 jar name the build script produced (vendored
+    # master jar locally, Maven coordinates in CI)
+    if os.path.isdir(harness_root):
+        parts.extend(
+            os.path.join(harness_root, name)
+            for name in sorted(os.listdir(harness_root))
+            if name.endswith(".jar")
+        )
     if os.path.isdir(REFERENCE_LIBS):
         parts.extend(
             os.path.join(REFERENCE_LIBS, name)

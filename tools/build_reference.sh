@@ -1,0 +1,69 @@
+#!/bin/sh
+# Compile the dexlib2 reference harness used by tests/test_reference.py.
+#
+# The harness source is tracked at tools/reference/RefDump.java; the dexlib2
+# jars and the compiled classes are NOT tracked (reference/ is gitignored), so
+# this script fetches/builds them on demand:
+#
+#   * locally the vendored jars under reference/javaref are reused as-is
+#   * in CI (or any fresh checkout) the jars are downloaded from Maven Central
+#
+# This runs once per checkout. It is never part of the test loop itself.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+harness="$root/reference/javaref"
+classes="$harness/classes"
+source_file="$root/tools/reference/RefDump.java"
+libs="$harness/lib"
+
+if ! command -v javac >/dev/null 2>&1; then
+    echo "error: javac not found; install a JDK to build the reference harness" >&2
+    exit 1
+fi
+
+[ -f "$source_file" ] || { echo "error: missing $source_file" >&2; exit 1; }
+
+maven_get() {
+    # maven_get <url> <destination>
+    if [ -s "$2" ]; then
+        return 0
+    fi
+    echo "fetching $(basename "$2")"
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL "$1" -o "$2"
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q "$1" -O "$2"
+    else
+        echo "error: neither curl nor wget is available" >&2
+        return 1
+    fi
+}
+
+mkdir -p "$classes" "$libs"
+
+# dexlib2 itself; the vendored copy wins when it is already present
+dexlib2_jar="$harness/google-dexlib2-master.jar"
+if [ ! -s "$dexlib2_jar" ]; then
+    maven_get \
+        "https://repo1.maven.org/maven2/com/android/tools/smali/smali-dexlib2/3.0.9/smali-dexlib2-3.0.9.jar" \
+        "$dexlib2_jar"
+fi
+
+maven_get "https://repo1.maven.org/maven2/com/google/guava/guava/33.0.0-jre/guava-33.0.0-jre.jar" \
+    "$libs/guava-33.0.0-jre.jar"
+maven_get "https://repo1.maven.org/maven2/com/google/guava/failureaccess/1.0.2/failureaccess-1.0.2.jar" \
+    "$libs/failureaccess-1.0.2.jar"
+maven_get "https://repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar" \
+    "$libs/jsr305-3.0.2.jar"
+
+classpath=""
+for jar in "$dexlib2_jar" "$libs"/*.jar; do
+    [ -s "$jar" ] || continue
+    classpath="${classpath:+$classpath:}$jar"
+done
+
+[ -n "$classpath" ] || { echo "error: no dexlib2 jars available" >&2; exit 1; }
+
+javac -nowarn -cp "$classpath" -d "$classes" "$source_file"
+echo "built $classes/RefDump.class"
