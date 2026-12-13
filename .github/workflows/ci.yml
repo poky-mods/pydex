@@ -26,19 +26,28 @@ jobs:
           python -V
           ls -l tests/fixtures
 
-      # A missing fixture makes every corpus test SKIP, which would report a
-      # green build with none of the real coverage. Fail hard instead.
+      # A missing fixture makes every corpus test SKIP, which reports a green
+      # build that ran none of the real coverage. Fail hard instead.
       - name: Require committed fixtures
         run: |
           test -s tests/fixtures/corpus.dex
           test -s tests/fixtures/corpus.apk
 
-      # No PYDEX_FAST here: the corpus fixtures are committed, so the full
-      # coverage (parsing, round-trip, patching, CLI) runs on every push.
-      # The dexlib2 reference tests skip themselves because the harness has
-      # not been built in this job - they run in the "reference" job below.
-      - name: Run test suite
-        run: python -m unittest discover -s tests -p "test_*.py" -v
+      # test_reference.py needs the JVM harness, which is built in the job
+      # below, so it is excluded here. Everything else must run with zero
+      # skips - the skip check is what stops a silent no-op from looking green.
+      - name: Run test suite (excluding dexlib2 parity)
+        shell: bash
+        run: |
+          set -o pipefail
+          cd tests
+          modules=$(python -c "import glob,os;print(' '.join(os.path.basename(p)[:-3] for p in sorted(glob.glob('test_*.py')) if 'reference' not in p))")
+          echo "modules: $modules"
+          python -m unittest $modules -v 2>&1 | tee /tmp/unit.log
+          if grep -q "skipped=" /tmp/unit.log; then
+            echo "::error::tests were skipped - fixtures or environment are incomplete"
+            exit 1
+          fi
 
   reference:
     name: dexlib2 parity
@@ -57,8 +66,8 @@ jobs:
           java-version: "17"
 
       # The harness source and the pinned dexlib2 jar are tracked; if either is
-      # missing (e.g. accidentally gitignored) the parity tests would skip and
-      # look green, so assert both exist before building.
+      # missing (e.g. accidentally gitignored) every parity test would skip and
+      # the job would look green, so assert both exist before building.
       - name: Require harness inputs
         run: |
           test -s tools/reference/RefDump.java
@@ -67,5 +76,19 @@ jobs:
       - name: Build reference harness
         run: sh tools/build_reference.sh
 
+      - name: Verify the harness actually runs
+        run: |
+          test -s reference/javaref/classes/RefDump.class
+          java -cp "reference/javaref/classes:reference/javaref/google-dexlib2-master.jar:reference/javaref/lib/*" \
+            RefDump tests/fixtures/corpus.dex | head -1
+
       - name: Compare against dexlib2
-        run: python -m unittest discover -s tests -p "test_reference.py" -v
+        shell: bash
+        run: |
+          set -o pipefail
+          cd tests
+          python -m unittest test_reference -v 2>&1 | tee /tmp/ref.log
+          if grep -q "skipped=" /tmp/ref.log; then
+            echo "::error::parity tests were skipped - the harness or corpus is missing"
+            exit 1
+          fi
