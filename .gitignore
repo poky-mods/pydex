@@ -1,3 +1,5 @@
-reference/
-work/
+# Anchored to the repo root on purpose: an unanchored "reference/" would also
+# match tools/reference/, which holds the tracked dexlib2 harness source and jar.
+/reference/
+/work/
 
