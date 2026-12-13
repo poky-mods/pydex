@@ -23,7 +23,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.15"
 
       - name: Resolve version
         id: version
@@ -91,6 +91,26 @@ jobs:
           sha256sum * > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
+      # Notes come from the curated CHANGELOG.md section for this version, not
+      # from --generate-notes: this repo commits straight to main without pull
+      # requests, so GitHub's generator has no PRs to summarise and emits only a
+      # "Full Changelog" link. See tools/release_notes.py.
+      - name: Prepare release notes
+        shell: bash
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          # previous tag, if any, for the compare link. head -1 can SIGPIPE the
+          # pipeline, hence the `|| true` under pipefail.
+          PREV_TAG=$(git tag --sort=-v:refname --merged HEAD | grep -vx "$TAG" | head -1 || true)
+          echo "previous tag: ${PREV_TAG:-<none>}"
+          python tools/release_notes.py "$VERSION" "$TAG" "${PREV_TAG:-}" "$REPO" > release-notes.md
+          echo "--- release-notes.md ---"
+          cat release-notes.md
+
       # Uses the preinstalled gh CLI so the workflow needs no third-party action.
       - name: Publish GitHub release
         shell: bash
@@ -100,11 +120,12 @@ jobs:
         run: |
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG exists - updating assets"
+            echo "release $TAG exists - updating assets and notes"
             gh release upload "$TAG" dist/* --clobber
+            gh release edit "$TAG" --title "PyDex $TAG" --notes-file release-notes.md
           else
             gh release create "$TAG" dist/* \
               --title "PyDex $TAG" \
-              --generate-notes
+              --notes-file release-notes.md
           fi
           gh release view "$TAG" --json url,name,tagName
