@@ -30,14 +30,29 @@ maven_get() {
         return 0
     fi
     echo "fetching $(basename "$2")"
-    if command -v curl >/dev/null 2>&1; then
-        curl -fsSL "$1" -o "$2"
-    elif command -v wget >/dev/null 2>&1; then
-        wget -q "$1" -O "$2"
-    else
-        echo "error: neither curl nor wget is available" >&2
-        return 1
-    fi
+    attempt=1
+    while [ "$attempt" -le 5 ]; do
+        if command -v curl >/dev/null 2>&1; then
+            # Maven Central throttles bursts of CI traffic with plain 403s, so
+            # retry rather than failing the release on a transient response.
+            if curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors "$1" -o "$2"; then
+                return 0
+            fi
+        elif command -v wget >/dev/null 2>&1; then
+            if wget -q --tries=3 --waitretry=2 "$1" -O "$2"; then
+                return 0
+            fi
+        else
+            echo "error: neither curl nor wget is available" >&2
+            return 1
+        fi
+        echo "attempt $attempt failed for $(basename "$2"); retrying" >&2
+        attempt=$((attempt + 1))
+        sleep $((attempt * 2))
+    done
+    echo "error: could not download $1" >&2
+    echo "hint: commit the jar under tools/reference/lib/ to make the build hermetic" >&2
+    return 1
 }
 
 mkdir -p "$classes" "$libs"
