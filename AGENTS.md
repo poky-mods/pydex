@@ -99,8 +99,8 @@ gh run view <id> --repo poky-mods/pydex --log-failed
 - **Supported DEX versions live in one place**: `header.SUPPORTED_VERSIONS =
   (35, 37, 38, 39, 40)` — i.e. 035 (min) through 040 (max). 036 is deliberately
   absent (never shipped); anything outside the tuple raises
-  `UnsupportedFeatureError`. `DexBuilder()` writes version 35 unless told
-  otherwise, so a rebuild can downgrade a 039/040 input — set
-  `DexBuilder(version=...)` when round-tripping newer files.
+  `UnsupportedFeatureError`. `DexBuilder.from_dexfile()` preserves the source
+  version, but a bare `DexBuilder()` defaults to 35 — pass
+  `DexBuilder(version=...)` when constructing from scratch for a newer file.
 - Preserve-mode writing (`to_bytes(preserve_layout=True)`) is byte-identical to
   the input; canonical rebuild must still verify and preserve semantics.
