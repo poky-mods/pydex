@@ -125,8 +125,13 @@ gh run view <id> --repo poky-mods/pydex --log-failed
   between logical files. A logical file inside a multi-file container cannot be
   written on its own (`to_bytes()` raises `UnsupportedFeatureError`); merging
   logical files into one shared-payload container is not implemented.
+- **Mind the two "container" predicates**: `DexHeader.has_container` (the header
+  carries the 041 fields) is not `DexFile.is_container` (the file is a container
+  entry). Both exist; picking the wrong one is an easy `AttributeError`.
 - Preserve-mode writing (`to_bytes(preserve_layout=True)`) is byte-identical to
   the input; canonical rebuild must still verify and preserve semantics.
+  Setting `builder.version = 41` on a pre-041 file does work: the canonical
+  writer rebases offsets and emits a valid single-entry container.
 - **Git gotcha**: the app's git index can omit a path that upstream still tracks,
   so `git_commit` reports "no local changes" and the deletion never happens.
   This bit us on `.polydev/` (tracked upstream *and* listed in `.gitignore`).
