@@ -53,7 +53,19 @@ python -m unittest discover -s tests -p "test_*.py"                # full run (~
 - Release: push a `v*` tag matching `pydex.__version__`. `release.yml` fails if
   the tag and the package version disagree, rebuilds sdist+wheel, smoke-installs
   the wheel in a venv, writes `SHA256SUMS.txt`, then publishes via `gh`.
-  It is idempotent — re-running a tag uploads with `--clobber`.
+  It is idempotent — re-running a tag uploads with `--clobber` **and** rewrites
+  the notes via `gh release edit`.
+- **Release notes come from CHANGELOG.md, not `--generate-notes`.** This repo
+  commits straight to `main` with no PRs, so GitHub's generator has nothing to
+  summarise and emits only a "Full Changelog" link — that is what v1.0.0 shipped
+  the first time. `tools/release_notes.py` pulls the `## <version>` section and
+  appends install/checksum instructions plus a compare link when a previous tag
+  exists. Consequence: **every release needs a `## <version>` heading in
+  CHANGELOG.md**, otherwise the workflow fails on purpose rather than publishing
+  blank notes.
+- Tagging is done through the API (`gh api repos/.../git/refs`), because pushing
+  a tag requires the new workflow file to already be on the tagged commit — a
+  re-tag of an older commit runs the *old* `release.yml`.
 - No third-party release actions (no `softprops/action-gh-release`): the runner's
   preinstalled `gh` CLI is used instead.
 
