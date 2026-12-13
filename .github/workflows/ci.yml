@@ -13,12 +13,18 @@ concurrency:
 jobs:
   tests:
     name: Unit tests (py${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        # proves the requires-python claim in pyproject.toml
-        python-version: ["3.9", "3.12"]
+        # Proves the requires-python claim in pyproject.toml.
+        # 3.9 is pinned to 22.04: newer runner images no longer ship a 3.9
+        # build, and actions/setup-python then fails to find any candidate.
+        include:
+          - python-version: "3.9"
+            os: ubuntu-22.04
+          - python-version: "3.12"
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
